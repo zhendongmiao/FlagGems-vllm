@@ -125,7 +125,7 @@ def hcu_megamoe(
 
     tl.static_assert(
         (NPES == 2) or (NPES == 4) or (NPES == 8),
-        "MegaMoE supports EP2/EP4/EP8",
+        "NPES must be 2, 4, or 8",
     )
     tl.static_assert(NEXP % NPES == 0, "experts must shard evenly")
     tl.static_assert(HIDDEN % BLOCK_Q == 0, "qA1 tile must divide H")
@@ -235,8 +235,9 @@ def hcu_megamoe(
     if not sync_ok:
         return
 
-    # Dispatch: cache each demanded token once per consuming rank. Cache indices
-    # remain source_rank * NTOK + source_token; unneeded entries are never read.
+    # Dispatch uses COMM_NCTA readers in total, capped by the CU count.
+    # All CTAs still join the phase barriers. Cache each demanded token once
+    # per consuming rank at source_rank * NTOK + source_token.
     global_tokens = NPES * NTOK
     if COMM_NCTA < NCTA:
         global_token0 = tl.where(pid < COMM_NCTA, pid * BLOCK_R, global_tokens)

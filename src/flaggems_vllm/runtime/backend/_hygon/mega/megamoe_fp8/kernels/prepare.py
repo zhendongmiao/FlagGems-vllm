@@ -12,11 +12,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Activation preparation for the persistent FP8 MoE.
+"""Activation preparation stages within the persistent FP8 MoE kernel.
 
 Q1 gathers already quantized token-cache rows into expert-aligned K16 storage.
 Q2 reduces full-row amax and quantizes compact activations into W2 storage.
-The driver owns all grid barriers; these helpers never launch separate kernels.
 """
 
 from __future__ import annotations
@@ -27,7 +26,7 @@ import triton.language as tl
 
 @triton.jit
 def _quantize_q2_tile(activation_values, amax):
-    """Quantize with the rounded scale reciprocal used by fused SwiGLU."""
+    """Scale a SwiGLU activation tile by the reciprocal of its row scale."""
     inverse_scale = 1.0 / (amax / 448.0)
     scaled_values = activation_values * inverse_scale
     return tl.maximum(-448.0, tl.minimum(448.0, scaled_values)).to(tl.float8e4nv)

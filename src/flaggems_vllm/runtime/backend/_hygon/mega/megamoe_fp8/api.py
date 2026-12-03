@@ -46,13 +46,12 @@ def megamoe_fp8(
 ) -> torch.Tensor:
     """Launch one asynchronous distributed W8A8 SwiGLU MegaMoE forward.
 
-    Inputs are prequantized E4M3FN ``[T,H]`` with contiguous FP32 scales
-    ``[T,1]``. Routes are INT64 (INT32 with input_published=True) and
-    weights are FP32 ``[T,top_k]``. Expert IDs
-    use contiguous global sharding; callers must supply values in
-    ``[-1,num_experts)`` where ``-1`` drops a route. The returned/output tensor
-    is BF16 ``[T,H]``. ``output=None`` selects the caller-owned
-    ``context.output`` and never allocates memory.
+    Inputs are prequantized E4M3FN ``[T, H]`` with contiguous FP32 scales
+    ``[T, 1]``. Route IDs and weights have shape ``[T, top_k]``. IDs are
+    INT64 by default and INT32 with ``context.input_published``. Route weights
+    are FP32. Supply global expert IDs in ``[-1, num_experts)``, with ``-1``
+    marking dropped routes. The BF16 result ``[T, H]`` is written to ``output``
+    if supplied, or to ``context.output`` otherwise.
 
     Every rank must invoke this function in the same order. The call enqueues
     exactly one kernel launch and returns asynchronously. Graph capture and
@@ -82,9 +81,8 @@ def megamoe_fp8(
         result,
     )
     with context.lock, torch.cuda.device(input_fp8.device):
-        # The current DTK cooperative launch executes during capture without
-        # recording a graph node. Reject it before advancing the host epoch:
-        # replay would otherwise reuse stale synchronization flags and output.
+        # Tested DTK cooperative launches execute during capture without a
+        # graph node. Replay also skips the host epoch increment.
         if torch.cuda.is_current_stream_capturing():
             raise RuntimeError(
                 "MegaMoE graph capture is unsupported; keep the MoE operation "

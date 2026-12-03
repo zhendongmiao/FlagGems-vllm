@@ -12,12 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Expert-major route planning within the persistent kernel.
-
-The driver owns clearing and phase barriers. These helpers only
-count routes, build intervals, and publish route IDs; they never launch
-a kernel, read device counts on the host, or initialize communication.
-"""
+"""Expert-major route planning within the persistent kernel."""
 
 import triton
 import triton.language as tl
@@ -39,7 +34,7 @@ def _count_expert_routes(
     NEXP: tl.constexpr,
     FIRST_CTA: tl.constexpr = 0,
 ):
-    """Count valid global routes owned by this rank. The driver clears counts first."""
+    """Accumulate local-expert route counts into counters cleared by the kernel."""
     pid = tl.program_id(0)
     rlane = tl.arange(0, BLOCK_R)
     routes_per_rank = NTOK * TOPK

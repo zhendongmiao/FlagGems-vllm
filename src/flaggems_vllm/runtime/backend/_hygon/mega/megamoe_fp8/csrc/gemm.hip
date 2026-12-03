@@ -13,8 +13,8 @@
 // limitations under the License.
 
 // FP8 W13/W2 device tiles, embedded in the persistent kernel through TLE-Raw.
-// No inline assembly or fixed physical register declarations. The compiler
-// chooses the MMAC, LDS copy, memory wait and BF16 conversion instructions.
+// HCU builtins express the MMAC, LDS copies and waits. The compiler assigns
+// registers and lowers the BF16 conversions.
 // W13 reuses channel scales across M16 groups and skips activation work for
 // completely empty groups. Both projections share the same MMAC pipeline.
 

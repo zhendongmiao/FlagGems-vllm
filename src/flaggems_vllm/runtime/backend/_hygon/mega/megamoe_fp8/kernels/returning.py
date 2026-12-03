@@ -12,12 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""W2 return schedules and source-local combine for the persistent kernel.
-
-Stripe storage uses rank-local global memory, not LDS. Cross-CTA and
-cross-rank barriers stay in the driver; the stripe helper owns only its local
-producer/reader barriers. No transport bootstrap or allocation occurs here.
-"""
+"""W2 stripe return through rank-local global memory and source-local combine."""
 
 import triton
 import triton.language as tl
@@ -51,17 +46,17 @@ def _return_w2_stripes(
 ):
     """Compute and return CTA-owned W2 stripes, reusing one private global slab.
 
-    The only barriers inside this helper are CTA-local: all producer waves finish
-    before sending, and all readers finish before reusing the slab. The driver
-    retains the final rank rendezvous before combine. FP8 returns unweighted BF16."""
+    CTA-local barriers protect the slab before sending unweighted BF16 and
+    before reuse. The persistent kernel synchronizes ranks before combining.
+    """
     pid = tl.program_id(0)
     routes_per_rank = NTOK * TOPK
     num_m_tiles = tl.load(compute_block_offsets + EPR)
     num_coarse_stripes: tl.constexpr = (
         HIDDEN + RETURN_TILE_COLS - 1
     ) // RETURN_TILE_COLS
-    # Keep at least two task waves when coarse stripes would leave
-    # too few producers; the decision uses current device counts.
+    # Use 128-column stripes to increase parallelism when coarse stripes
+    # yield fewer than two tasks per CTA on average.
     stripe_cols = tl.where(
         num_m_tiles * num_coarse_stripes < NCTA * 2, 128, RETURN_TILE_COLS
     )

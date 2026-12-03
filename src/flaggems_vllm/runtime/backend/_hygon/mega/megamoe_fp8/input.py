@@ -44,12 +44,12 @@ def _quantize_publish(
 
 
 def quantize_publish(hidden_states, topk_ids, topk_weights, context):
-    """Publish a complete padded epoch on the current stream, before forward.
+    """Quantize BF16 input into the context's symmetric input views.
 
-    Uses vLLM-style dynamic per-token E4M3FN quantization. Tail rows have zero
-    quantized bytes, zero scales, -1 IDs and zero weights, including idle ranks.
-    Every peer must subsequently invoke the collective in the same order.
-    The context must remain serial; no allocation or host token-count readback.
+    Uses vLLM-style per-token E4M3FN quantization. Tail rows have zero bytes,
+    scales, and weights, with ``-1`` IDs, including on idle ranks. To skip input
+    copies, set ``context.input_published`` and pass the published views to
+    forward on the same stream. View ``qscale_local`` as ``[T, 1]`` for forward.
     """
     if not isinstance(hidden_states, torch.Tensor) or hidden_states.ndim != 2:
         raise ValueError("producer input must be a rank-2 tensor")

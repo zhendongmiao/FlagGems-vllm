@@ -15,7 +15,7 @@
 """FP8 expert weights and TLE-Raw bindings for the shared HIP GEMM.
 
 Prepare rank-local W13/W2 weights once. Each projection binding embeds a
-CTA-wide HIP device function with 16 KiB caller-owned LDS in the MoE kernel.
+CTA-wide HIP device function using 16 KiB of LDS reserved by its Triton wrapper.
 """
 
 from __future__ import annotations
@@ -174,7 +174,7 @@ def prepare_tle_weights(w13, w13_scales, w2, w2_scales) -> MegaMoEWeights:
     """Pack raw FP8 [E,2I,H] W13 and [E,H,I] W2 without changing values.
 
     W13 input columns are [gate...,up...]; its packed columns are interleaved.
-    W2 uses grouped output columns. Call once; forward accepts only this result.
+    W2 uses grouped output columns. Pack once before reusing the weights in forward.
     """
     for name, weight in (("w13", w13), ("w2", w2)):
         if not isinstance(weight, torch.Tensor) or weight.dtype != torch.float8_e4m3fn:

@@ -53,10 +53,9 @@ class MegaMoETileConfig:
 
 
 def default_tile_config(tokens_per_rank: int) -> MegaMoETileConfig:
-    """Return a native FP8 preparation configuration (MMAC is always M256/N128/K64).
+    """Select preparation tiles by token capacity.
 
-    All shapes use eight wave64 warps. The row preparation bucket follows the
-    previously measured full-native path; no reference-GEMM tile is selected.
+    All capacities use eight wave64 warps and M256/N128/K64 GEMM tiles.
     """
     _require_positive_int(tokens_per_rank, "tokens_per_rank")
     if tokens_per_rank > 16384:
@@ -72,25 +71,16 @@ def default_tile_config(tokens_per_rank: int) -> MegaMoETileConfig:
 
 @dataclass(frozen=True)
 class MegaMoETlePlan:
-    """Caller-owned native compute state; compact route indices are unchanged.
+    """Caller-owned GEMM scratch reused across forwards.
 
-    ``a1q/a1q_scale`` are the quantized W13 input and its per-row scales;
-    ``a2q/a2q_scale`` in the parent context are the quantized W2 input/scales.
-    compute_bases=[E+1], block_offsets=[E+1], block_experts=[ceil(R/256)+E].
-    a2q in the parent context uses K16 layout with padded_row_capacity(R,E).
-    Metadata is rebuilt in the existing device prefix phase each call. For
-    native gate/up, a1q and a1q_scale are caller-allocated K16 input storage,
-    materialized by a cooperative stage after compact route publication;
-    activation_amax_partials in the parent context then has I/64 columns. Q1 and Q2
-    enumerate the existing compute_bases row space instead of M256 padding;
-    Q2 preparation groups may span experts. Both stages locate rows using
-    those intervals without another map or host count readback.
+    ``compute_bases`` maps experts to 16-row-aligned offsets shared by Q1 and Q2.
+    ``block_offsets`` and ``block_experts`` map 256-row GEMM tasks to experts.
+    The kernel rebuilds this metadata on each forward. ``a1q`` holds the K16
+    W13 input and ``a1q_scale`` holds its per-row scales. Buffer shapes are
+    defined in ``WorkspaceLayout``.
 
-    ``return_tile_cols`` is the CTA-owned stripe capacity: 512, 1024 or 2048.
-    ``return_buffer`` is shaped ``[ncta, 256, return_tile_cols]``. Each CTA sends
-    its output stripe before reusing its slab. The kernel may choose a smaller
-    stripe to preserve parallelism at low device task counts.
-    All storage is caller-owned and allocated once.
+    ``return_buffer`` has one ``[256, return_tile_cols]`` W2 staging slab per
+    CTA. ``return_tile_cols`` is the maximum stripe width (512, 1024, or 2048).
     """
 
     compute_bases: torch.Tensor
@@ -111,38 +101,24 @@ def padded_row_capacity(total_routes: int, local_experts: int) -> int:
 class MegaMoEContext:
     """Reusable caller-owned communication and scratch workspace.
 
-    DUSHMEM setup, symmetric allocation, peer mapping, tensor construction,
-    initial zeroing, and finalization are application responsibilities. The
-    five payload tensors plus ``flags_local`` are views into live symmetric
-    allocations. Each ``*_table`` is a contiguous device INT64 array of peer
-    addresses. Local scratch and ``output`` must remain alive through the
-    asynchronous launch.
+    Targets single-node EP8 on gfx938 with equal, contiguous expert shards.
+    Choose an ``ncta`` that fits a cooperative launch. Set up
+    peer-addressable symmetric storage and zero synchronization state before
+    the first forward. Each ``*_table`` is a contiguous device INT64 array of
+    peer addresses in rank order. Keep the workspace and forward tensors alive
+    until GPU work completes.
 
-    ``architecture`` must identify gfx938 (optional feature suffix accepted).
-    ``world_size`` is 2, 4, or 8, with contiguous equal expert shards.
-    The cooperative launch checks compiled residency; NCTA is not a CU count.
-    Peer pull uses at most one reader CTA per CU; inactive reader CTAs
-    still participate in every cooperative phase barrier. Each rank pulls
-    a token's payload once if any of its local experts is routed that token.
-    This is a single-node peer-pull backend, not an RDMA transport.
-    input_published=True skips phase0 payload copies. The caller must first
-    publish all capacity rows on the same stream (for example with
-    ``quantize_publish``), including -1 routes for idle rows.
-    Forward inputs must alias q_local/qscale_local/ids_local/route_weights_local
-    exactly; published IDs use INT32. The collective epoch barrier remains.
+    With ``input_published=True``, fill all capacity rows on the forward stream
+    before calling the operator. Use ``-1`` route IDs for idle rows. Forward
+    inputs must alias the four published input views, with INT32 route IDs.
 
-    Capacity views alias this storage, peer tables and lock. Their owner must
-    serialize all capacities with one epoch sequence; they are not independent
-    contexts. The owner must discard the entire shared workspace on failure.
+    Reuse the workspace serially on one stream. Graph capture and replay are
+    unsupported. Capacity views share storage and a lock, but the owner must
+    maintain one increasing ``epoch`` sequence across them.
 
-    The same context must not be used concurrently or from multiple streams.
-    It cannot be captured into or replayed from a HIP/CUDA graph.
-
-    ``sync_status`` is a sticky device-side failure flag. Because the forward
-    is asynchronous, callers that need to detect a collective timeout must
-    call :meth:`raise_if_sync_failed` after the stream is synchronized and
-    before consuming the result. A failed context is poisoned and cannot be
-    reused.
+    To detect a collective timeout, call :meth:`raise_if_sync_failed` before
+    consuming the result. It synchronizes the device and checks ``sync_status``.
+    Discard the entire shared workspace on a collective failure.
     """
 
     rank: int

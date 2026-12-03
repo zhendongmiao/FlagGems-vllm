@@ -37,7 +37,7 @@ from .layout import WorkspaceLayout, symmetric_specs
 
 
 class PeerAllocator(Protocol):
-    """Setup contract for peer-addressable symmetric storage."""
+    """Provide peer-addressable symmetric storage and peer bases in rank order."""
 
     rank: int
     world_size: int
@@ -105,9 +105,9 @@ def create_context(
 ) -> MegaMoEContext:
     """Collectively allocate a reusable context on an initialized runtime.
 
-    Keep runtime alive until all views are unused; close it collectively after
-    stream completion. Forward itself does not allocate. The transport must
-    return peer-addressable symmetric storage in identical allocation order.
+    Allocate in the same order on every rank. The runtime must supply storage
+    with zeroed rank flags. Close it collectively after all GPU work using its
+    storage and views has completed.
     """
     for name, value in (
         ("tokens", tokens),
@@ -123,7 +123,7 @@ def create_context(
         runtime.world_size not in (2, 4, 8)
         or not 0 <= runtime.rank < runtime.world_size
     ):
-        raise ValueError("allocator must expose a valid EP2/EP4/EP8 rank")
+        raise ValueError("allocator must provide a valid rank and world_size")
     if experts % runtime.world_size or topk > experts:
         raise ValueError("experts must shard evenly and topk cannot exceed experts")
     if tile is None:
@@ -204,11 +204,12 @@ def create_context(
 
 
 def capacity_view(base: MegaMoEContext, tokens: int) -> MegaMoEContext:
-    """View a smaller capacity without allocating or moving any peer offsets.
+    """View a smaller capacity at the original symmetric addresses.
 
-    Views alias payload, scratch and synchronization storage. A single owner must
-    serialize all capacities and supply one shared epoch sequence. They are not
-    independent contexts and must never be launched concurrently.
+    Views share device storage, peer tables, and the lock. The host ``epoch``
+    and ``_poisoned`` fields belong to each context. The owner must serialize
+    launches on one stream, advance one epoch sequence across all views, and
+    discard the entire workspace if any view fails.
     """
     _require_positive_int(tokens, "tokens")
     if tokens > base.tokens_per_rank:
