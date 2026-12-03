@@ -1976,6 +1976,21 @@ ops:
     - NeuralNetwork
   stages:
     - alpha: '5.4'
+- id: megamoe_fp8
+  description: >-
+    Single-node expert-parallel E4M3FN MegaMoE for Hygon gfx938. One persistent
+    FlagTree kernel dispatches prequantized activations, runs both SwiGLU expert
+    GEMMs with dynamic FP8 requantization, and returns and combines Top-K results.
+  for:
+  - megamoe_fp8
+  labels:
+  - fused
+  - vLLM
+  - MoE
+  kind:
+  - MoE
+  stages:
+  - alpha: '5.5'
 - id: megamoe_int8
   description: 'Fused multi-rank expert-parallel W8A8 MegaMoE for Hygon accelerators,
 

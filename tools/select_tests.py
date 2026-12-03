@@ -581,9 +581,19 @@ def matching_targets_for_stem(stem: str, targets: set[str], root: str) -> list[s
     return sorted(set(prefix_matches))
 
 
+def _is_hygon_megamoe_fp8_source(path: str) -> bool:
+    return path.startswith(
+        "src/flaggems_vllm/runtime/backend/_hygon/mega/megamoe_fp8/"
+    ) or path.startswith("src/flaggems_vllm/testing/megamoe_hygon_fp8_")
+
+
 def tests_for_source(path: str, tests: set[str]) -> list[str]:
     if path in EXPLICIT_SOURCE_TO_TESTS:
         return [test for test in EXPLICIT_SOURCE_TO_TESTS[path] if test in tests]
+
+    if _is_hygon_megamoe_fp8_source(path):
+        target = "tests/test_megamoe_fp8.py"
+        return [target] if target in tests else []
 
     if path.startswith("src/flaggems_vllm/ops/mhc/"):
         return ["tests/test_mhc_ops.py"] if "tests/test_mhc_ops.py" in tests else []
@@ -606,6 +616,10 @@ def benchmarks_for_source(path: str, benchmarks: set[str]) -> list[str]:
             for benchmark in EXPLICIT_SOURCE_TO_BENCHMARKS[path]
             if benchmark in benchmarks
         ]
+
+    if _is_hygon_megamoe_fp8_source(path):
+        target = "benchmark/test_megamoe_fp8.py"
+        return [target] if target in benchmarks else []
 
     if path.startswith("src/flaggems_vllm/ops/DSA/"):
         return []
