@@ -40,11 +40,14 @@ def test_megamoe_fp8_backend_dispatch_log(monkeypatch, caplog):
 
 
 @pytest.mark.megamoe_fp8
-def test_megamoe_fp8_input_quantization():
-    if not torch.cuda.is_available() or (
-        getattr(torch.cuda.get_device_properties(0), "gcnArchName", "").split(":")[0]
-        != "gfx938"
-    ):
+@pytest.mark.parametrize(
+    "input_device_index", (0, 1), ids=("same-device", "cross-device")
+)
+def test_megamoe_fp8_input_quantization(input_device_index):
+    if torch.cuda.device_count() <= input_device_index:
+        pytest.skip("requires a visible input device")
+    properties = torch.cuda.get_device_properties(input_device_index)
+    if getattr(properties, "gcnArchName", "").split(":")[0] != "gfx938":
         pytest.skip("requires a Hygon gfx938 device")
     try:
         raw_tle = find_spec("triton.experimental.tle.raw")
@@ -54,7 +57,8 @@ def test_megamoe_fp8_input_quantization():
         pytest.skip("requires FlagTree raw TLE")
     from flaggems_vllm.runtime.backend._hygon.mega.megamoe_fp8 import quantize_publish
 
-    hidden = torch.zeros((3, 6144), dtype=torch.bfloat16, device="cuda")
+    device = torch.device("cuda", input_device_index)
+    hidden = torch.zeros((3, 6144), dtype=torch.bfloat16, device=device)
     hidden[0, :3] = hidden.new_tensor([0.19921875, 0.0186767578125, -0.0186767578125])
     hidden[1, 0] = 2**-12
     ids = torch.zeros((3, 8), dtype=torch.int32, device=hidden.device)
@@ -71,7 +75,9 @@ def test_megamoe_fp8_input_quantization():
         ),
     )
 
-    quantize_publish(hidden, ids, weights, context)
+    with torch.cuda.device(0):
+        quantize_publish(hidden, ids, weights, context)
+        assert torch.cuda.current_device() == 0
 
     expected = torch.zeros_like(hidden, dtype=torch.float32)
     expected[0, :3] = expected.new_tensor([448.0, 40.0, -40.0])

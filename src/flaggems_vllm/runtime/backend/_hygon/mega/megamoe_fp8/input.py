@@ -103,18 +103,19 @@ def quantize_publish(hidden_states, topk_ids, topk_weights, context):
         )
     ):
         raise ValueError("producer inputs and context must share a device")
-    _quantize_publish[(token_capacity,)](
-        hidden_states,
-        topk_ids,
-        topk_weights,
-        context.q_local,
-        context.qscale_local,
-        context.ids_local,
-        context.route_weights_local,
-        num_tokens,
-        HIDDEN=hidden_size,
-        TOPK=top_k,
-        BLOCK_H=triton.next_power_of_2(hidden_size),
-        TOPK_POW2=triton.next_power_of_2(top_k),
-        num_warps=8,
-    )
+    with torch.cuda.device(hidden_states.device):
+        _quantize_publish[(token_capacity,)](
+            hidden_states,
+            topk_ids,
+            topk_weights,
+            context.q_local,
+            context.qscale_local,
+            context.ids_local,
+            context.route_weights_local,
+            num_tokens,
+            HIDDEN=hidden_size,
+            TOPK=top_k,
+            BLOCK_H=triton.next_power_of_2(hidden_size),
+            TOPK_POW2=triton.next_power_of_2(top_k),
+            num_warps=8,
+        )
